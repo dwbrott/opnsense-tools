@@ -1214,7 +1214,7 @@ setup_efiboot()
 	    -o volume_label=EFISYS -s ${FATSIZE}k ${1} ${1}.d
 }
 
-setup_stage()
+orig_setup_stage()
 {
 	echo ">>> Setting up stage in ${1}"
 
@@ -1265,6 +1265,76 @@ ${PLUGINSDIR}
 	for NODE in $(mdconfig -l); do
 		mdconfig -d -u ${NODE} || true
 	done
+}
+
+setup_stage()
+{
+        set -x
+
+        echo ">>> Setting up stage in ${1}"
+
+        MOUNTDIRS="
+/boot/msdos
+/dev
+/mnt
+${SRCDIR}
+${PORTSDIR}
+${COREDIR}
+${PLUGINSDIR}
+/
+"
+        STAGE=${1}
+
+        local PID DIR
+
+        shift
+
+        # kill stale pids for chrooted daemons
+        if [ -d ${STAGE}/var/run ]; then
+                PIDS=$(find ${STAGE}/var/run -name "*.pid")
+                for PID in ${PIDS}; do
+                        pkill -F ${PID} || echo ">>> Stale PID file ${PID}"
+                done
+        fi
+
+        # might have been a chroot
+        for DIR in ${MOUNTDIRS}; do
+                if [ -d ${STAGE}${DIR} ]; then
+                        umount -f ${STAGE}${DIR} || true
+                fi
+        done
+
+        # remove base system files
+        rm -rf ${STAGE} || {
+                echo ">>> First rm failed for ${STAGE}; clearing flags"
+                chflags -R noschg ${STAGE}
+                rm -rf ${STAGE}
+        }
+
+        # revive directory for next run
+        mkdir -p ${STAGE} || {
+                echo "ERROR: cannot create stage ${STAGE}"
+                ls -ld "${STAGE}" "$(dirname "${STAGE}")" 2>&1
+                mount | grep "${STAGE}" || true
+                set +x
+                return 1
+        }
+
+        # additional directories if requested
+        for DIR in ${@}; do
+                mkdir -p ${STAGE}/${DIR} || {
+                        echo "ERROR: cannot create ${STAGE}/${DIR}"
+                        set +x
+                        return 1
+                }
+        done
+
+        # try to clean up dangling md nodes
+        for NODE in $(mdconfig -l); do
+                mdconfig -d -u ${NODE} || true
+        done
+
+        set +x
 }
 
 list_config()
